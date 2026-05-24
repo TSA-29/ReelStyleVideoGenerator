@@ -28,3 +28,4 @@ generated_prompts/
 *.mov
 *.avi
 *.webm
+.agents/
