@@ -6,3 +6,4 @@ google-generativeai
 grpcio
 protobuf<6
 aiohttp
+openai

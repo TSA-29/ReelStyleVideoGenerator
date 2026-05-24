@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Micro-Drama Generator",
-  description: "Generate AI micro-dramas in a sleek mobile-first studio.",
+  title: "ReelStyle Series Generator",
+  description: "Generate connected AI micro-drama episodes in a dark production studio.",
 };
 
 export default function RootLayout({

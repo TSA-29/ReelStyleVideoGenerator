@@ -1,8 +1,18 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f9fafb;
-  --foreground: #0f172a;
+  --background: #080a0f;
+  --foreground: #f8fafc;
+  --color-app-bg: #080a0f;
+  --color-app-text: #f8fafc;
+  --color-app-muted: #aeb8c8;
+  --color-panel: rgba(13, 18, 31, 0.78);
+  --color-panel-strong: rgba(17, 24, 39, 0.92);
+  --color-panel-border: rgba(255, 255, 255, 0.12);
+  --color-primary: #ec4899;
+  --color-accent: #22d3ee;
+  --color-warm: #f59e0b;
+  --color-ring: #22d3ee;
 }
 
 @theme inline {
@@ -18,7 +28,143 @@ html {
 
 body {
   min-height: 100vh;
-  background: var(--background);
+  background:
+    linear-gradient(135deg, rgba(236, 72, 153, 0.2), transparent 32%),
+    linear-gradient(225deg, rgba(34, 211, 238, 0.16), transparent 34%),
+    linear-gradient(180deg, #090b12 0%, #0d111b 48%, #080a0f 100%);
   color: var(--foreground);
   font-family: var(--font-sans);
+}
+
+button,
+input,
+summary {
+  touch-action: manipulation;
+}
+
+.studio-shell {
+  position: relative;
+  isolation: isolate;
+}
+
+.studio-shell::before {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  content: "";
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.045) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: linear-gradient(to bottom, black 0%, transparent 78%);
+}
+
+.studio-hero,
+.studio-panel,
+.episode-card {
+  border: 1px solid var(--color-panel-border);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.035)),
+    var(--color-panel);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.32);
+  backdrop-filter: blur(18px);
+}
+
+.studio-hero {
+  background:
+    linear-gradient(90deg, rgba(236, 72, 153, 0.28), transparent 48%),
+    linear-gradient(135deg, rgba(34, 211, 238, 0.16), rgba(245, 158, 11, 0.12)),
+    var(--color-panel-strong);
+}
+
+.studio-panel,
+.episode-card {
+  border-radius: 8px;
+}
+
+.episode-card {
+  padding: 1rem;
+}
+
+.studio-input {
+  width: 100%;
+  min-height: 48px;
+  border-radius: 8px;
+  border: 1px solid var(--color-panel-border);
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.75rem 0.9rem;
+  color: var(--color-app-text);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  outline: none;
+  transition:
+    border-color 200ms ease,
+    background-color 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.studio-input::placeholder {
+  color: rgba(174, 184, 200, 0.74);
+}
+
+.studio-input:focus {
+  border-color: var(--color-ring);
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.2);
+}
+
+.studio-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.studio-button-primary {
+  display: flex;
+  min-height: 48px;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(90deg, var(--color-primary), #8b5cf6 54%, var(--color-accent));
+  color: white;
+  font-size: 0.95rem;
+  font-weight: 700;
+  box-shadow: 0 18px 40px rgba(236, 72, 153, 0.24);
+  transition:
+    filter 200ms ease,
+    transform 200ms ease,
+    box-shadow 200ms ease;
+}
+
+.studio-button-primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+  box-shadow: 0 22px 52px rgba(34, 211, 238, 0.18);
+}
+
+.studio-button-primary:focus {
+  outline: none;
+  box-shadow:
+    0 0 0 3px rgba(34, 211, 238, 0.22),
+    0 18px 40px rgba(236, 72, 153, 0.24);
+}
+
+.studio-button-primary:disabled {
+  cursor: not-allowed;
+  filter: grayscale(0.35);
+  opacity: 0.6;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    scroll-behavior: auto !important;
+    transition-duration: 1ms !important;
+  }
 }

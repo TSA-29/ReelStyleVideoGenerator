@@ -19,7 +19,7 @@ ReelStyle Video Generator is a full-stack micro-drama and short-form video gener
 - Python 3.11+
 - Node.js 20+
 - npm
-- Gemini API key
+- Gemini API key or SiliconFlow API key
 - SeedMaker API key
 
 ## Environment
@@ -35,7 +35,18 @@ CORS_ORIGINS=http://localhost:3000
 Optional:
 
 ```env
+LLM_PROVIDER=gemini
 GEMINI_ENABLE_FALLBACK_PROMPT=true
+```
+
+To use SiliconFlow instead of Gemini:
+
+```env
+LLM_PROVIDER=siliconflow
+SILICONFLOW_API_KEY=your_siliconflow_api_key
+SILICONFLOW_BASE_URL=https://api.siliconflow.com/v1
+SILICONFLOW_MODEL=google/gemma-4-31B-it
+SEEDMAKER_API_KEY=your_seedmaker_api_key
 ```
 
 The `.env` file is ignored by Git and should not be committed.
@@ -44,10 +55,12 @@ The `.env` file is ignored by Git and should not be committed.
 
 ```bash
 python -m venv .venv
-.venv\Scripts\activate
+source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn main:app --reload
 ```
+
+On Windows, activate the virtual environment with `.venv\Scripts\activate`.
 
 The backend runs at `http://localhost:8000`.
 
@@ -96,8 +109,39 @@ GET /api/videos/{task_id}/status
 
 Returns task status, video URL when available, errors when present, and the saved prompt.
 
+### Generate Series
+
+```http
+POST /api/series/generate
+Content-Type: application/json
+
+{
+  "topic": "coastline paradox",
+  "episode_count": 3
+}
+```
+
+Returns a local series id immediately with `queued` status. Planning, prompt generation, SeedMaker submission, and polling continue in the background. Episode count is limited to 1-5.
+
+### Check Series Status
+
+```http
+GET /api/series/{series_id}/status
+```
+
+Returns series progress, the generated series plan once planning finishes, continuity state, episode statuses, and any error.
+
+### List Series Episodes
+
+```http
+GET /api/series/{series_id}/episodes
+```
+
+Returns per-episode JSON records including the episode plan, generated SeedMaker prompt, SeedMaker task id, reference video URL, output video URL when ready, and status.
+
 ## Notes
 
 - Generated prompt JSON files are stored locally in `generated_prompts/`.
+- Series generation stores one `series_<id>.json` record and one `series_<id>_episode_<n>.json` record per episode.
 - Video outputs and generated prompt records are ignored by Git.
 - The frontend has its own README in `frontend/README.md` for Next.js-specific details.

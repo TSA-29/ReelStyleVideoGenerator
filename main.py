@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from routers.series import router as series_router
 from routers.video import router as video_router
 
 
@@ -26,6 +27,7 @@ app.add_middleware(
 )
 
 app.include_router(video_router)
+app.include_router(series_router)
 
 
 @app.get("/")
