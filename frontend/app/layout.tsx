@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "ReelStyle Series Generator",
-  description: "Generate connected AI micro-drama episodes in a dark production studio.",
+  description: "Generate connected AI video segments with strict 15-second checks.",
 };
 
 export default function RootLayout({

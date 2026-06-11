@@ -10,6 +10,7 @@ import requests
 ALLOWED_CONTENT_TYPES = {"text", "image_url", "audio_url", "video_url", "draft_task"}
 POST_TASK_TIMEOUT_SECONDS = (10, 120)
 GET_TASK_TIMEOUT_SECONDS = (10, 60)
+VIDEO_DOWNLOAD_TIMEOUT_SECONDS = (10, 120)
 MAX_RETRY_ATTEMPTS = 3
 INITIAL_RETRY_BACKOFF_SECONDS = 2
 
@@ -127,6 +128,105 @@ class SeedMakerService:
 
         return data
 
+    async def probe_video_duration_seconds(self, video_url: str) -> float:
+        return await asyncio.to_thread(self._probe_video_duration_seconds, video_url)
+
+    def _probe_video_duration_seconds(self, video_url: str) -> float:
+        if not video_url.strip():
+            raise ValueError("Video URL is empty")
+
+        try:
+            response = requests.get(video_url.strip(), timeout=VIDEO_DOWNLOAD_TIMEOUT_SECONDS)
+        except requests.exceptions.RequestException as exc:
+            raise SeedMakerRetryableError(f"Failed to download video for duration check: {exc}") from exc
+
+        if response.status_code >= 400:
+            raise SeedMakerRetryableError(
+                "Failed to download video for duration check with HTTP "
+                f"{response.status_code}: {response.text[:1000]}"
+            )
+
+        duration_seconds = self._mp4_duration_seconds(response.content)
+        if duration_seconds is None:
+            raise ValueError("Could not read MP4 duration metadata")
+        return duration_seconds
+
+    def _mp4_duration_seconds(self, data: bytes) -> float | None:
+        for atom_type, content_start, atom_end in self._iter_mp4_atoms(data, 0, len(data)):
+            if atom_type != b"moov":
+                continue
+            duration = self._duration_from_moov_atom(data, content_start, atom_end)
+            if duration is not None:
+                return duration
+        return None
+
+    def _duration_from_moov_atom(
+        self,
+        data: bytes,
+        content_start: int,
+        atom_end: int,
+    ) -> float | None:
+        for atom_type, mvhd_start, mvhd_end in self._iter_mp4_atoms(data, content_start, atom_end):
+            if atom_type != b"mvhd":
+                continue
+            return self._duration_from_mvhd_atom(data, mvhd_start, mvhd_end)
+        return None
+
+    def _duration_from_mvhd_atom(self, data: bytes, content_start: int, atom_end: int) -> float | None:
+        if content_start + 4 > atom_end:
+            return None
+
+        version = data[content_start]
+        if version == 0:
+            timescale_start = content_start + 12
+            duration_start = content_start + 16
+            duration_end = duration_start + 4
+        elif version == 1:
+            timescale_start = content_start + 20
+            duration_start = content_start + 24
+            duration_end = duration_start + 8
+        else:
+            return None
+
+        if duration_end > atom_end:
+            return None
+
+        timescale = int.from_bytes(data[timescale_start:timescale_start + 4], "big")
+        duration = int.from_bytes(data[duration_start:duration_end], "big")
+        if timescale <= 0:
+            return None
+        return duration / timescale
+
+    def _iter_mp4_atoms(
+        self,
+        data: bytes,
+        start: int,
+        end: int,
+    ) -> list[tuple[bytes, int, int]]:
+        atoms = []
+        position = start
+        while position + 8 <= end:
+            size = int.from_bytes(data[position:position + 4], "big")
+            atom_type = data[position + 4:position + 8]
+            header_size = 8
+
+            if size == 1:
+                if position + 16 > end:
+                    break
+                size = int.from_bytes(data[position + 8:position + 16], "big")
+                header_size = 16
+            elif size == 0:
+                size = end - position
+
+            atom_end = position + size
+            content_start = position + header_size
+            if size < header_size or atom_end > end or content_start > atom_end:
+                break
+
+            atoms.append((atom_type, content_start, atom_end))
+            position = atom_end
+        return atoms
+
     def _validate_content_payload(self, content: list[dict[str, Any]]) -> None:
         for index, item in enumerate(content):
             content_type = item.get("type")
@@ -158,30 +258,18 @@ class SeedMakerService:
 
     def _post_json(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         try:
-            response = requests.post(
-                f"{self.BASE_URL}{path}",
-                headers=self.headers,
-                json=payload,
-                timeout=POST_TASK_TIMEOUT_SECONDS,
-            )
-        except requests.exceptions.ReadTimeout as exc:
-            raise SeedMakerSubmitTimeout(
-                "SeedMaker task submission timed out while waiting for a response. "
-                "The video may still have been accepted upstream, but no task_id was returned."
-            ) from exc
-        except requests.exceptions.ConnectTimeout as exc:
-            raise SeedMakerRetryableError("Timed out connecting to SeedMaker") from exc
-        except requests.exceptions.RequestException as exc:
-            raise SeedMakerRetryableError(f"Failed to submit SeedMaker task: {exc}") from exc
-
-        self._raise_for_non_retryable_response(response)
-        if response.status_code == 429 or response.status_code >= 500:
             response = self._retry_request(
                 method="post",
                 path=path,
                 payload=payload,
                 timeout=POST_TASK_TIMEOUT_SECONDS,
             )
+        except SeedMakerSubmitTimeout:
+            raise
+        except SeedMakerRetryableError as exc:
+            raise SeedMakerRetryableError(
+                f"Failed to submit SeedMaker task after retries: {exc}"
+            ) from exc
         return response.json()
 
     def _get_json(self, path: str) -> dict[str, Any]:

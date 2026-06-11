@@ -5,36 +5,81 @@ import { useEffect, useMemo, useRef, useState } from "react";
 const API_BASE_URL = "http://127.0.0.1:8000";
 const POLL_INTERVAL_MS = 5000;
 const EPISODE_OPTIONS = [1, 2, 3, 4, 5];
+const DURATION_OPTIONS = [15, 30, 45, 60];
 
 type ApiErrorResponse = {
   detail?: string;
 };
 
+type VisualMode =
+  | "auto"
+  | "realistic_microdrama"
+  | "animated_comic"
+  | "anthropomorphic_objects"
+  | "prop_experiment"
+  | "screenlife"
+  | "business_drama"
+  | "whiteboard_explainer"
+  | "whiteboard_comic";
+
+type AudienceLevel = "beginner" | "intermediate" | "advanced";
+type StyleIntensity = "grounded" | "balanced" | "dramatic";
+
+type SegmentStatus = {
+  episode_number: number;
+  segment_number: number;
+  global_segment_number: number;
+  status: string;
+  segment_plan?: {
+    segment_role?: string;
+    time_range_in_episode?: string;
+    learning_micro_goal?: string;
+    continuity_bridge_to_next_segment?: string;
+  } | null;
+  scene_script?: Record<string, unknown> | null;
+  seedmaker_prompt?: string | null;
+  previous_video_url?: string | null;
+  output_video_url?: string | null;
+  video_url?: string | null;
+  output_duration_seconds?: number | null;
+  duration_check_status?: string | null;
+  duration_error?: string | null;
+  rejected_video_url?: string | null;
+  continuity_passport?: Record<string, unknown> | null;
+  continuity_notes?: string | null;
+  quality_check?: Record<string, unknown> | null;
+  error?: string | null;
+};
+
 type EpisodeStatus = {
   episode_number: number;
   episode_title?: string;
+  episode_duration_seconds?: number;
+  segment_count?: number;
+  episode_learning_goal?: string;
+  episode_emotional_goal?: string;
+  episode_arc?: string;
   status: string;
-  scene_script?: Record<string, unknown> | null;
-  educational_reveal?: string | null;
-  seedmaker_prompt?: string | null;
+  segments?: SegmentStatus[];
   video_url?: string | null;
   error?: string | null;
-  script_summary?: string;
-  final_quality_score?: number | null;
-  previous_episode_script_used?: boolean;
-  previous_video_reference_used?: boolean;
-  reference_video_url?: string | null;
 };
 
 type SeriesPlanEpisode = {
   episode_number: number;
-  episode_title: string;
-  script_summary?: string;
+  episode_title?: string;
+  episode_arc?: string;
 };
 
 type SeriesPlan = {
   series_title?: string;
   logline?: string;
+  visual_mode?: string;
+  format_strategy?: {
+    visual_mode?: string;
+    why_this_format?: string;
+  };
+  episodes?: SeriesPlanEpisode[];
   episode_plans?: SeriesPlanEpisode[];
 };
 
@@ -43,31 +88,44 @@ type SeriesGenerateResponse = {
   status: string;
   status_detail?: string;
   episode_count: number;
+  episode_duration_seconds: number;
+  segments_per_episode: number;
+  completed_segments: number;
+  total_segments: number;
+  completed_episodes: number;
+  total_episodes: number;
+  visual_mode?: string;
+  optional_style_direction?: string;
   series_plan?: SeriesPlan | null;
   episodes?: EpisodeStatus[];
   created_at?: string | null;
   updated_at?: string | null;
 };
 
-type SeriesStatusResponse = {
-  series_id: string;
+type SeriesStatusResponse = SeriesGenerateResponse & {
   topic: string;
-  episode_count: number;
-  status: string;
-  status_detail?: string;
   current_episode?: number | null;
+  current_segment?: number | null;
+  current_global_segment?: number | null;
   error?: string | null;
-  series_plan?: SeriesPlan | null;
-  episodes?: EpisodeStatus[];
-  created_at?: string | null;
-  updated_at?: string | null;
 };
+
+const visualModeOptions: { value: VisualMode; label: string }[] = [
+  { value: "auto", label: "Auto" },
+  { value: "whiteboard_comic", label: "YouTube Whiteboard Comic" },
+  { value: "whiteboard_explainer", label: "Whiteboard Explainer" },
+  { value: "animated_comic", label: "Animated Comic" },
+  { value: "realistic_microdrama", label: "Realistic Microdrama" },
+  { value: "anthropomorphic_objects", label: "Anthropomorphic Objects" },
+  { value: "prop_experiment", label: "Prop Experiment" },
+  { value: "screenlife", label: "Screenlife" },
+  { value: "business_drama", label: "Business Drama" },
+];
 
 function getErrorMessage(error: unknown) {
   if (error instanceof Error && error.message) {
     return error.message;
   }
-
   return "Something went wrong. Please try again.";
 }
 
@@ -79,7 +137,6 @@ function formatStatus(status?: string | null) {
   if (!status) {
     return "Waiting";
   }
-
   return status
     .replaceAll("_", " ")
     .split(" ")
@@ -92,104 +149,38 @@ function isSeriesTerminal(status: string) {
   return ["completed", "failed", "partially_failed"].includes(status);
 }
 
-function getEpisodeTone(status: string) {
+function getTone(status: string) {
   if (["completed", "succeeded", "success"].includes(status)) {
-    return "border-emerald-300/40 bg-emerald-300/12 text-emerald-100";
+    return "tone-success";
   }
-
-  if (["failed", "failure", "error"].includes(status)) {
-    return "border-rose-300/40 bg-rose-300/12 text-rose-100";
-  }
-
   if (
     [
-      "generating_prompt",
-      "generating_video",
-      "generating_episode",
-      "polling_episode",
-      "processing",
+      "failed",
+      "failure",
+      "error",
+      "prompt_timeout",
+      "submit_timeout",
+      "generation_timeout",
+      "duration_exceeded",
+      "duration_check_failed",
     ].includes(status)
   ) {
-    return "border-cyan-300/40 bg-cyan-300/12 text-cyan-100";
+    return "tone-danger";
   }
-
-  return "border-white/12 bg-white/6 text-slate-300";
-}
-
-function isEpisodeActive(series: SeriesStatusResponse, episodeNumber: number) {
-  return Boolean(
-    series.current_episode === episodeNumber &&
-      ["generating_prompt", "generating_video", "generating_episode", "polling_episode"].includes(
-        series.status,
-      ),
-  );
-}
-
-function getActiveStep(series: SeriesStatusResponse) {
-  if (series.status_detail?.trim()) {
-    return series.status_detail.trim();
+  if (["planning", "generating_prompt", "submitted", "processing"].includes(status)) {
+    return "tone-active";
   }
-
-  if (series.status === "planning") {
-    return "Building the story arc and continuity rules.";
-  }
-
-  if (series.current_episode) {
-    if (series.status === "generating_prompt" || series.status === "generating_episode") {
-      return `Scripting Episode ${series.current_episode} from the previous handoff.`;
-    }
-
-    if (series.status === "generating_video" || series.status === "polling_episode") {
-      return `Rendering Episode ${series.current_episode} in SeedMaker.`;
-    }
-  }
-
-  return "Waiting for the next series update.";
-}
-
-function getSeriesProgressPercent(
-  series: SeriesStatusResponse,
-  completedEpisodeCount: number,
-) {
-  if (series.status === "completed") {
-    return 100;
-  }
-
-  if (series.status === "failed" || series.status === "partially_failed") {
-    return Math.max(8, Math.round((completedEpisodeCount / series.episode_count) * 100));
-  }
-
-  if (series.status === "planning") {
-    return 8;
-  }
-
-  const activeEpisode = series.current_episode || completedEpisodeCount + 1;
-  const activeEpisodeIndex = Math.max(0, activeEpisode - 1);
-  let activeEpisodeProgress = 0;
-
-  if (series.status === "generating_prompt" || series.status === "generating_episode") {
-    activeEpisodeProgress = 0.35;
-  }
-
-  if (series.status === "generating_video" || series.status === "polling_episode") {
-    activeEpisodeProgress = 0.75;
-  }
-
-  const progress =
-    ((activeEpisodeIndex + activeEpisodeProgress) / series.episode_count) * 100;
-  return Math.min(98, Math.max(4, Math.round(progress)));
+  return "tone-idle";
 }
 
 function formatTime(value?: string | null) {
   if (!value) {
     return "Waiting";
   }
-
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return "Waiting";
   }
-
   return date.toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
@@ -200,25 +191,59 @@ function formatTime(value?: string | null) {
 function promptPreview(prompt?: string | null) {
   const trimmed = prompt?.trim();
   if (!trimmed) {
-    return "Prompt preview will appear after this episode is scripted.";
+    return "Prompt appears after scripting.";
   }
-
   if (trimmed.length <= 260) {
     return trimmed;
   }
-
   return `${trimmed.slice(0, 260).trim()}...`;
+}
+
+function formatDuration(value?: number | null) {
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return "Pending";
+  }
+  return `${value.toFixed(5)}s`;
+}
+
+function getProgressPercent(series: SeriesStatusResponse | null) {
+  if (!series) {
+    return 0;
+  }
+  if (series.status === "completed") {
+    return 100;
+  }
+  const total = Math.max(1, series.total_segments || 1);
+  const base = Math.round(((series.completed_segments || 0) / total) * 100);
+  if (series.status === "planning") {
+    return Math.max(5, base);
+  }
+  if (series.status === "failed") {
+    return Math.max(8, base);
+  }
+  return Math.min(98, Math.max(4, base));
 }
 
 export default function Home() {
   const [seriesTopic, setSeriesTopic] = useState("");
-  const [episodeCount, setEpisodeCount] = useState(3);
+  const [episodeCount, setEpisodeCount] = useState(2);
+  const [episodeDurationSeconds, setEpisodeDurationSeconds] = useState(30);
+  const [visualMode, setVisualMode] = useState<VisualMode>("whiteboard_comic");
+  const [optionalStyleDirection, setOptionalStyleDirection] = useState(
+    "typical YouTube comic whiteboard, 2D doodle characters, speech bubbles, arrows, simple diagrams",
+  );
+  const [audienceLevel, setAudienceLevel] = useState<AudienceLevel>("beginner");
+  const [styleIntensity, setStyleIntensity] = useState<StyleIntensity>("balanced");
   const [series, setSeries] = useState<SeriesStatusResponse | null>(null);
   const [isGeneratingSeries, setIsGeneratingSeries] = useState(false);
   const [seriesError, setSeriesError] = useState<string | null>(null);
   const [seriesLastCheckedAt, setSeriesLastCheckedAt] = useState<string | null>(null);
 
   const seriesPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const segmentsPerEpisode = episodeDurationSeconds / 15;
+  const requestedTotalSegments = episodeCount * segmentsPerEpisode;
+  const progressPercent = getProgressPercent(series);
+  const episodes = useMemo(() => series?.episodes || [], [series]);
 
   const clearSeriesPoll = () => {
     if (seriesPollTimeoutRef.current) {
@@ -227,88 +252,26 @@ export default function Home() {
     }
   };
 
-  const episodes = useMemo(() => {
-    if (!series) {
-      return [];
-    }
-
-    const statusByNumber = new Map(
-      (series.episodes || []).map((episode) => [episode.episode_number, episode]),
-    );
-    const planByNumber = new Map(
-      (series.series_plan?.episode_plans || []).map((episode) => [
-        episode.episode_number,
-        episode,
-      ]),
-    );
-
-    return Array.from({ length: series.episode_count }, (_, index) => {
-      const episodeNumber = index + 1;
-      const statusEpisode = statusByNumber.get(episodeNumber);
-      const planEpisode = planByNumber.get(episodeNumber);
-
-      return {
-        episode_number: episodeNumber,
-        episode_title:
-          statusEpisode?.episode_title ||
-          planEpisode?.episode_title ||
-          `Episode ${episodeNumber}`,
-        status:
-          statusEpisode?.status ||
-          (series.current_episode === episodeNumber ? series.status : "queued"),
-        seedmaker_prompt: statusEpisode?.seedmaker_prompt,
-        scene_script: statusEpisode?.scene_script,
-        educational_reveal: statusEpisode?.educational_reveal,
-        video_url: statusEpisode?.video_url,
-        error: statusEpisode?.error,
-        script_summary: statusEpisode?.script_summary || planEpisode?.script_summary,
-        final_quality_score: statusEpisode?.final_quality_score,
-        previous_episode_script_used: statusEpisode?.previous_episode_script_used,
-        previous_video_reference_used: statusEpisode?.previous_video_reference_used,
-        reference_video_url: statusEpisode?.reference_video_url,
-      };
-    });
-  }, [series]);
-
-  const completedEpisodeCount = episodes.filter((episode) =>
-    ["completed", "succeeded", "success"].includes(episode.status),
-  ).length;
-  const seriesProgressPercent = series
-    ? getSeriesProgressPercent(series, completedEpisodeCount)
-    : 0;
-
   const pollSeriesStatus = async (seriesId: string) => {
     try {
       setSeriesLastCheckedAt(new Date().toISOString());
       const response = await fetch(`${API_BASE_URL}/api/series/${seriesId}/status`, {
         method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         cache: "no-store",
       });
-
-      const data = (await response.json()) as
-        | SeriesStatusResponse
-        | ApiErrorResponse;
-
+      const data = (await response.json()) as SeriesStatusResponse | ApiErrorResponse;
       if (!response.ok) {
-        throw new Error(
-          readApiError(data as ApiErrorResponse, "Failed to fetch the series status."),
-        );
+        throw new Error(readApiError(data as ApiErrorResponse, "Failed to fetch status."));
       }
 
       const statusData = data as SeriesStatusResponse;
       setSeries(statusData);
-
       if (isSeriesTerminal(statusData.status)) {
         clearSeriesPoll();
         setIsGeneratingSeries(false);
-
         if (statusData.status !== "completed") {
-          setSeriesError(
-            statusData.error?.trim() || "Series generation stopped before all episodes completed.",
-          );
+          setSeriesError(statusData.error?.trim() || "Series stopped before completion.");
         }
         return;
       }
@@ -325,9 +288,8 @@ export default function Home() {
 
   const handleGenerateSeries = async () => {
     const trimmedTopic = seriesTopic.trim();
-
     if (!trimmedTopic) {
-      setSeriesError("Enter a topic before generating a series.");
+      setSeriesError("Enter a topic first.");
       return;
     }
 
@@ -339,43 +301,27 @@ export default function Home() {
     try {
       const response = await fetch(`${API_BASE_URL}/api/series/generate`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           topic: trimmedTopic,
           episode_count: episodeCount,
+          episode_duration_seconds: episodeDurationSeconds,
+          optional_style_direction: optionalStyleDirection.trim() || null,
+          visual_mode: visualMode,
+          audience_level: audienceLevel,
+          style_intensity: styleIntensity,
         }),
       });
-
-      const data = (await response.json()) as
-        | SeriesGenerateResponse
-        | ApiErrorResponse;
-
+      const data = (await response.json()) as SeriesGenerateResponse | ApiErrorResponse;
       if (!response.ok) {
-        throw new Error(
-          readApiError(data as ApiErrorResponse, "Failed to start series generation."),
-        );
+        throw new Error(readApiError(data as ApiErrorResponse, "Failed to start series."));
       }
 
       const generationData = data as SeriesGenerateResponse;
-
-      if (!generationData.series_id) {
-        throw new Error("The backend did not return a series ID.");
-      }
-
       setSeries({
-        series_id: generationData.series_id,
+        ...generationData,
         topic: trimmedTopic,
-        episode_count: generationData.episode_count,
-        status: generationData.status,
-        status_detail: generationData.status_detail,
-        series_plan: generationData.series_plan,
-        episodes: generationData.episodes || [],
-        created_at: generationData.created_at,
-        updated_at: generationData.updated_at,
       });
-
       void pollSeriesStatus(generationData.series_id);
     } catch (err) {
       clearSeriesPoll();
@@ -385,108 +331,159 @@ export default function Home() {
   };
 
   useEffect(() => {
-    return () => {
-      clearSeriesPoll();
-    };
+    return () => clearSeriesPoll();
   }, []);
 
   return (
-    <main className="studio-shell min-h-screen px-4 py-6 text-[var(--color-app-text)] sm:px-6 lg:px-8">
-      <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
-        <header className="studio-hero overflow-hidden rounded-lg p-5 sm:p-6 lg:p-8">
-          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-end">
-            <div className="max-w-3xl space-y-4">
-              <p className="text-sm font-semibold text-[var(--color-accent)]">
-                Micro-Drama Studio
-              </p>
-              <div className="space-y-3">
-                <h1 className="text-3xl font-semibold text-white sm:text-5xl">
-                  Build connected 15-second episode series.
-                </h1>
-                <p className="max-w-2xl text-base leading-7 text-[var(--color-app-muted)]">
-                  Choose the episode count once, then let the system plan, script,
-                  prompt, and render each chapter with continuity.
-                </p>
+    <main className="studio-shell min-h-screen px-4 py-5 text-[var(--color-app-text)] sm:px-6 lg:px-8">
+      <div className="mx-auto flex w-full max-w-7xl flex-col gap-5">
+        <header className="studio-hero p-5 sm:p-6 lg:p-7">
+          <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_380px] lg:items-end">
+            <div className="max-w-3xl">
+              <div className="status-label">
+                <span className="led led-red" />
+                Series Console
               </div>
+              <h1 className="mt-4 text-3xl font-extrabold sm:text-5xl">Plan. Render. Check.</h1>
+              <p className="mt-3 max-w-2xl text-base leading-7 text-[var(--color-app-muted)]">
+                Build connected Chinese shorts. Each SeedMaker segment is checked against the
+                strict 15.00000s limit.
+              </p>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 rounded-lg border border-white/10 bg-black/20 p-3">
-              <div className="rounded-md border border-white/10 bg-white/7 px-3 py-3">
-                <p className="text-2xl font-semibold text-white">{episodeCount}</p>
-                <p className="mt-1 text-xs text-[var(--color-app-muted)]">Episodes</p>
+            <div className="readout-grid">
+              <div className="readout-cell">
+                <span>{episodeCount}</span>
+                <small>Episodes</small>
               </div>
-              <div className="rounded-md border border-white/10 bg-white/7 px-3 py-3">
-                <p className="text-2xl font-semibold text-white">15s</p>
-                <p className="mt-1 text-xs text-[var(--color-app-muted)]">Each</p>
+              <div className="readout-cell">
+                <span>{episodeDurationSeconds}s</span>
+                <small>Each</small>
               </div>
-              <div className="rounded-md border border-white/10 bg-white/7 px-3 py-3">
-                <p className="text-2xl font-semibold text-white">
-                  {episodeCount * 15}s
-                </p>
-                <p className="mt-1 text-xs text-[var(--color-app-muted)]">Total</p>
+              <div className="readout-cell">
+                <span>{requestedTotalSegments}</span>
+                <small>Jobs</small>
               </div>
             </div>
           </div>
         </header>
 
-        <section className="grid gap-6 lg:grid-cols-[minmax(320px,0.82fr)_minmax(0,1.18fr)]">
+        <section className="grid gap-5 lg:grid-cols-[minmax(320px,0.82fr)_minmax(0,1.18fr)]">
           <div className="studio-panel h-fit p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div className="space-y-2">
-                <h2 className="text-xl font-semibold text-white">Series generator</h2>
-                <p className="text-sm leading-6 text-[var(--color-app-muted)]">
-                  One prompt, multiple connected vertical episodes.
-                </p>
+            <div className="panel-heading">
+              <div>
+                <p className="panel-kicker">Input</p>
+                <h2>Series generator</h2>
               </div>
-              <span className="rounded-md border border-[var(--color-primary)]/30 bg-[var(--color-primary)]/12 px-3 py-1 text-xs font-semibold text-pink-100">
-                Active tool
-              </span>
+              <span className="metal-tag">Active</span>
             </div>
 
-            <div className="mt-6 space-y-5">
-              <label className="block space-y-2">
-                <span className="text-sm font-medium text-slate-100">Topic</span>
-                <input
-                  type="text"
+            <div className="mt-5 space-y-5">
+              <label className="field-block">
+                <span className="field-label">Topic</span>
+                <textarea
                   value={seriesTopic}
                   onChange={(event) => setSeriesTopic(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !isGeneratingSeries) {
-                      void handleGenerateSeries();
-                    }
-                  }}
-                  placeholder="Photosynthesis explained as a tense forest rescue"
+                  placeholder="为什么海岸线越量越长"
                   disabled={isGeneratingSeries}
-                  className="studio-input"
+                  className="studio-input min-h-28 resize-y"
                 />
               </label>
 
-              <div className="space-y-3">
-                <span className="text-sm font-medium text-slate-100">
-                  Episode count
-                </span>
-                <div className="grid grid-cols-5 gap-2">
+              <div className="field-block">
+                <span className="field-label">Episodes</span>
+                <div className="segmented-grid">
                   {EPISODE_OPTIONS.map((count) => (
                     <button
                       key={count}
                       type="button"
                       onClick={() => setEpisodeCount(count)}
                       disabled={isGeneratingSeries}
-                      className={`h-12 rounded-md border text-sm font-semibold transition duration-200 focus:outline-none focus:ring-2 focus:ring-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
-                        episodeCount === count
-                          ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white shadow-[0_0_24px_rgba(236,72,153,0.28)]"
-                          : "border-white/12 bg-white/7 text-slate-200 hover:border-[var(--color-accent)]/60 hover:bg-white/10"
-                      }`}
-                      aria-pressed={episodeCount === count}
+                      className={`count-button ${episodeCount === count ? "is-active" : ""}`}
                     >
                       {count}
                     </button>
                   ))}
                 </div>
-                <p className="text-sm text-[var(--color-app-muted)]">
-                  {episodeCount} episode{episodeCount === 1 ? "" : "s"} at 15 seconds
-                  each.
-                </p>
+              </div>
+
+              <label className="field-block">
+                <span className="field-label">Duration</span>
+                <select
+                  value={episodeDurationSeconds}
+                  onChange={(event) => setEpisodeDurationSeconds(Number(event.target.value))}
+                  disabled={isGeneratingSeries}
+                  className="studio-input"
+                >
+                  {DURATION_OPTIONS.map((duration) => (
+                    <option key={duration} value={duration}>
+                      {duration} seconds
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field-block">
+                <span className="field-label">Visual mode</span>
+                <select
+                  value={visualMode}
+                  onChange={(event) => setVisualMode(event.target.value as VisualMode)}
+                  disabled={isGeneratingSeries}
+                  className="studio-input"
+                >
+                  {visualModeOptions.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="field-block">
+                <span className="field-label">Style note</span>
+                <textarea
+                  value={optionalStyleDirection}
+                  onChange={(event) => setOptionalStyleDirection(event.target.value)}
+                  placeholder="typical YouTube comic whiteboard, speech bubbles, arrows"
+                  disabled={isGeneratingSeries}
+                  className="studio-input min-h-28 resize-y"
+                />
+              </label>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="field-block">
+                  <span className="field-label">Audience</span>
+                  <select
+                    value={audienceLevel}
+                    onChange={(event) => setAudienceLevel(event.target.value as AudienceLevel)}
+                    disabled={isGeneratingSeries}
+                    className="studio-input"
+                  >
+                    <option value="beginner">Beginner</option>
+                    <option value="intermediate">Intermediate</option>
+                    <option value="advanced">Advanced</option>
+                  </select>
+                </label>
+
+                <label className="field-block">
+                  <span className="field-label">Intensity</span>
+                  <select
+                    value={styleIntensity}
+                    onChange={(event) => setStyleIntensity(event.target.value as StyleIntensity)}
+                    disabled={isGeneratingSeries}
+                    className="studio-input"
+                  >
+                    <option value="grounded">Grounded</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="dramatic">Dramatic</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="spec-strip">
+                <span>{episodeCount} episodes</span>
+                <span>{segmentsPerEpisode} segments each</span>
+                <strong>{requestedTotalSegments} SeedMaker jobs</strong>
               </div>
 
               <button
@@ -495,227 +492,186 @@ export default function Home() {
                 disabled={isGeneratingSeries}
                 className="studio-button-primary"
               >
-                {isGeneratingSeries ? (
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/35 border-t-white" />
-                ) : null}
-                {isGeneratingSeries ? "Generating Series" : "Generate Series"}
+                {isGeneratingSeries ? <span className="spinner" /> : null}
+                {isGeneratingSeries ? "Generating" : "Generate"}
               </button>
 
-              {seriesError ? (
-                <div className="rounded-md border border-rose-300/40 bg-rose-300/12 px-3 py-3 text-sm leading-6 text-rose-100">
-                  {seriesError}
-                </div>
-              ) : null}
+              {seriesError ? <div className="alert-box">{seriesError}</div> : null}
             </div>
           </div>
 
           <div className="studio-panel p-5 sm:p-6">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-              <div className="space-y-2">
-                <h2 className="text-xl font-semibold text-white">Series status</h2>
-                <p className="text-sm leading-6 text-[var(--color-app-muted)]">
-                  Planning, prompt generation, and rendering update here.
-                </p>
+            <div className="panel-heading">
+              <div>
+                <p className="panel-kicker">Output</p>
+                <h2>Status</h2>
               </div>
-              {series ? (
-                <span className="w-fit rounded-md border border-white/12 bg-white/7 px-3 py-1 text-xs font-semibold text-slate-200">
-                  {formatStatus(series.status)}
-                </span>
-              ) : null}
+              {series ? <span className={`status-chip ${getTone(series.status)}`}>{formatStatus(series.status)}</span> : null}
             </div>
 
             {!series && isGeneratingSeries ? (
-              <div className="mt-5 rounded-md border border-cyan-300/35 bg-cyan-300/12 p-4 text-sm text-cyan-100">
-                <div className="flex items-center gap-3">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-cyan-100/25 border-t-cyan-100" />
-                  <div>
-                    <p className="font-semibold">Starting the series job</p>
-                    <p className="mt-1 text-cyan-100/80">
-                      Waiting for the backend to return a series ID.
-                    </p>
-                  </div>
-                </div>
+              <div className="inline-status mt-5">
+                <span className="spinner" />
+                Starting job
               </div>
             ) : null}
 
             {series ? (
               <div className="mt-5 space-y-5">
-                <div className="rounded-lg border border-white/10 bg-black/24 p-4">
+                <section className="machine-display">
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="max-w-2xl">
-                      <p className="text-base font-semibold text-white">
+                      <p className="display-title">
                         {series.series_plan?.series_title || series.topic}
                       </p>
-                      <p className="mt-2 text-sm leading-6 text-[var(--color-app-muted)]">
-                        {series.series_plan?.logline ||
-                          "The series plan will appear as soon as planning completes."}
+                      <p className="mt-2 text-sm leading-6">
+                        {series.series_plan?.logline || "Planning will appear here."}
                       </p>
+                      {series.series_plan?.format_strategy?.visual_mode ? (
+                        <p className="mt-3 font-mono text-xs font-bold uppercase tracking-[0.08em]">
+                          Mode: {formatStatus(series.series_plan.format_strategy.visual_mode)}
+                        </p>
+                      ) : null}
                     </div>
-                    <div className="rounded-md border border-amber-300/35 bg-amber-300/12 px-3 py-2 text-sm font-semibold text-amber-100">
-                      {completedEpisodeCount}/{series.episode_count} ready
+                    <div className="counter-badge">
+                      {series.completed_segments}/{series.total_segments}
                     </div>
                   </div>
 
-                  <div className="mt-4 rounded-md border border-white/10 bg-white/7 px-3 py-3">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="flex items-start gap-3">
-                        {!isSeriesTerminal(series.status) ? (
-                          <span className="mt-0.5 h-4 w-4 animate-spin rounded-full border-2 border-cyan-100/25 border-t-cyan-100" />
-                        ) : null}
-                        <div>
-                          <p className="text-sm font-semibold text-white">
-                            {getActiveStep(series)}
-                          </p>
-                          <p className="mt-1 text-xs text-[var(--color-app-muted)]">
-                            Last checked {formatTime(seriesLastCheckedAt)} | Backend
-                            updated {formatTime(series.updated_at)}
-                          </p>
-                        </div>
-                      </div>
-                      <span className="w-fit rounded-md border border-cyan-300/35 bg-cyan-300/12 px-3 py-1 text-xs font-semibold text-cyan-100">
-                        {seriesProgressPercent}%
-                      </span>
+                  <div className="status-line mt-4">
+                    {!isSeriesTerminal(series.status) ? <span className="spinner dark" /> : null}
+                    <div>
+                      <p>{series.status_detail || "Waiting for update."}</p>
+                      <small>
+                        Checked {formatTime(seriesLastCheckedAt)} | Updated{" "}
+                        {formatTime(series.updated_at)}
+                      </small>
                     </div>
+                    <strong>{progressPercent}%</strong>
                   </div>
 
                   <div
-                    className="mt-4 h-2 overflow-hidden rounded-full bg-white/10"
-                    aria-label={`Series progress ${seriesProgressPercent}%`}
+                    className="progress-track mt-4"
+                    aria-label={`Series progress ${progressPercent}%`}
                   >
-                    <div
-                      className="h-full rounded-full bg-[linear-gradient(90deg,var(--color-primary),var(--color-accent),var(--color-warm))] transition-all duration-300"
-                      style={{
-                        width: `${seriesProgressPercent}%`,
-                      }}
-                    />
+                    <div className="progress-fill" style={{ width: `${progressPercent}%` }} />
                   </div>
-                </div>
+                </section>
 
-                <div className="space-y-3">
+                <div className="space-y-4">
                   {episodes.map((episode) => (
                     <article key={episode.episode_number} className="episode-card">
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div>
-                          <p className="text-xs font-semibold text-[var(--color-accent)]">
-                            Episode {episode.episode_number} | 15 seconds
+                          <p className="meta-line">
+                            Episode {episode.episode_number} |{" "}
+                            {episode.episode_duration_seconds || series.episode_duration_seconds}s |{" "}
+                            {episode.segment_count || series.segments_per_episode} segments
                           </p>
-                          <h3 className="mt-1 text-base font-semibold text-white">
-                            {episode.episode_title}
-                          </h3>
+                          <h3>{episode.episode_title || `Episode ${episode.episode_number}`}</h3>
                         </div>
-                        <span
-                          className={`w-fit rounded-md border px-3 py-1 text-xs font-semibold ${getEpisodeTone(
-                            episode.status,
-                          )}`}
-                        >
-                          {isEpisodeActive(series, episode.episode_number)
-                            ? `${formatStatus(episode.status)} now`
-                            : formatStatus(episode.status)}
+                        <span className={`status-chip ${getTone(episode.status)}`}>
+                          {formatStatus(episode.status)}
                         </span>
                       </div>
 
-                      {isEpisodeActive(series, episode.episode_number) ? (
-                        <div className="mt-3 flex items-center gap-2 rounded-md border border-cyan-300/35 bg-cyan-300/12 px-3 py-2 text-sm text-cyan-100">
-                          <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-cyan-100/25 border-t-cyan-100" />
-                          {episode.status === "generating_prompt" ||
-                          episode.status === "generating_episode"
-                            ? "Writing the scene script and SeedMaker prompt for this episode."
-                            : "Rendering this episode and waiting for SeedMaker status."}
-                        </div>
-                      ) : null}
-
-                      {episode.script_summary ? (
+                      {episode.episode_arc || episode.episode_learning_goal ? (
                         <p className="mt-3 text-sm leading-6 text-[var(--color-app-muted)]">
-                          {episode.script_summary}
+                          {episode.episode_arc || episode.episode_learning_goal}
                         </p>
                       ) : null}
 
-                      {episode.educational_reveal ? (
-                        <p className="mt-2 text-sm font-medium text-slate-200">
-                          Reveal: {episode.educational_reveal}
-                        </p>
-                      ) : null}
+                      <div className="mt-4 divide-y divide-[var(--color-border-dark)]/30">
+                        {(episode.segments || []).map((segment) => (
+                          <section
+                            key={`${episode.episode_number}-${segment.segment_number}`}
+                            className="segment-row"
+                          >
+                            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                              <div>
+                                <p className="meta-line">
+                                  Segment {segment.segment_number} | Global{" "}
+                                  {segment.global_segment_number}
+                                </p>
+                                <p className="font-semibold">
+                                  {segment.segment_plan?.segment_role || "15-second unit"}
+                                </p>
+                              </div>
+                              <span className={`status-chip ${getTone(segment.status)}`}>
+                                {formatStatus(segment.status)}
+                              </span>
+                            </div>
 
-                      {episode.scene_script ? (
-                        <details className="mt-3 rounded-md border border-white/10 bg-black/22 px-3 py-2 text-xs text-slate-300">
-                          <summary className="cursor-pointer font-semibold text-slate-100">
-                            Scene script
-                          </summary>
-                          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-slate-300">
-                            {JSON.stringify(episode.scene_script, null, 2)}
-                          </pre>
-                        </details>
-                      ) : null}
+                            {segment.segment_plan?.learning_micro_goal ? (
+                              <p className="mt-2 text-sm leading-6 text-[var(--color-app-muted)]">
+                                {segment.segment_plan.learning_micro_goal}
+                              </p>
+                            ) : null}
 
-                      <div className="mt-3 grid gap-2 text-xs text-[var(--color-app-muted)] sm:grid-cols-3">
-                        <div className="rounded-md border border-white/10 bg-white/7 px-3 py-2">
-                          Script handoff:{" "}
-                          <span className="font-semibold text-white">
-                            {episode.episode_number === 1
-                              ? "Starts arc"
-                              : episode.previous_episode_script_used
-                                ? "Used"
-                                : "Waiting"}
-                          </span>
-                        </div>
-                        <div className="rounded-md border border-white/10 bg-white/7 px-3 py-2">
-                          Video reference:{" "}
-                          <span className="font-semibold text-white">
-                            {episode.episode_number === 1
-                              ? "None"
-                              : episode.previous_video_reference_used
-                                ? "Used"
-                                : "Waiting"}
-                          </span>
-                        </div>
-                        <div className="rounded-md border border-white/10 bg-white/7 px-3 py-2">
-                          Prompt score:{" "}
-                          <span className="font-semibold text-white">
-                            {episode.final_quality_score
-                              ? `${episode.final_quality_score}/10`
-                              : "Pending"}
-                          </span>
-                        </div>
+                            <div className="meter-grid mt-3">
+                              <div>
+                                <small>Time</small>
+                                <strong>{segment.segment_plan?.time_range_in_episode || "15s"}</strong>
+                              </div>
+                              <div>
+                                <small>Output</small>
+                                <strong>{formatDuration(segment.output_duration_seconds)}</strong>
+                              </div>
+                              <div>
+                                <small>Check</small>
+                                <strong>{formatStatus(segment.duration_check_status)}</strong>
+                              </div>
+                              <div>
+                                <small>Reference</small>
+                                <strong>{segment.previous_video_url ? "Used" : "None"}</strong>
+                              </div>
+                            </div>
+
+                            <details className="detail-box mt-3">
+                              <summary>Generated prompt</summary>
+                              <p>{promptPreview(segment.seedmaker_prompt)}</p>
+                            </details>
+
+                            {segment.continuity_notes || segment.continuity_passport ? (
+                              <details className="detail-box mt-3">
+                                <summary>Continuity</summary>
+                                <pre>
+                                  {segment.continuity_notes ||
+                                    JSON.stringify(segment.continuity_passport, null, 2)}
+                                </pre>
+                              </details>
+                            ) : null}
+
+                            {segment.error || segment.duration_error ? (
+                              <div className="alert-box mt-3">
+                                {segment.error || segment.duration_error}
+                              </div>
+                            ) : null}
+
+                            {segment.output_video_url || segment.video_url ? (
+                              <div className="video-shell mt-3">
+                                <div className="mx-auto aspect-[9/16] max-h-[520px] w-full max-w-[292px]">
+                                  <video
+                                    src={segment.output_video_url || segment.video_url || undefined}
+                                    controls
+                                    playsInline
+                                    preload="none"
+                                    className="h-full w-full object-cover"
+                                  >
+                                    Your browser does not support the video tag.
+                                  </video>
+                                </div>
+                              </div>
+                            ) : null}
+                          </section>
+                        ))}
                       </div>
-
-                      <div className="mt-3 rounded-md border border-white/10 bg-black/22 p-3">
-                        <p className="text-xs font-semibold text-slate-300">
-                          Generated prompt preview
-                        </p>
-                        <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-slate-200">
-                          {promptPreview(episode.seedmaker_prompt)}
-                        </p>
-                      </div>
-
-                      {episode.error ? (
-                        <div className="mt-3 rounded-md border border-rose-300/40 bg-rose-300/12 px-3 py-2 text-sm text-rose-100">
-                          {episode.error}
-                        </div>
-                      ) : null}
-
-                      {episode.video_url ? (
-                        <div className="mt-3 overflow-hidden rounded-md border border-white/12 bg-black">
-                          <div className="mx-auto aspect-[9/16] max-h-[520px] w-full max-w-[292px]">
-                            <video
-                              src={episode.video_url}
-                              controls
-                              playsInline
-                              preload="none"
-                              className="h-full w-full object-cover"
-                            >
-                              Your browser does not support the video tag.
-                            </video>
-                          </div>
-                        </div>
-                      ) : null}
                     </article>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="mt-5 rounded-lg border border-dashed border-white/16 bg-white/5 p-8 text-center text-sm leading-6 text-[var(--color-app-muted)]">
-                Start a series to see progress for each 15-second episode here.
-              </div>
+              <div className="empty-state mt-5">No run yet.</div>
             )}
           </div>
         </section>

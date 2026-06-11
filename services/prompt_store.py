@@ -81,6 +81,63 @@ class PromptStore:
 
         return payload
 
+    def save_segment(
+        self,
+        series_id: str,
+        episode_number: int,
+        segment_number: int,
+        record: dict[str, Any],
+    ) -> Path:
+        self.base_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            **record,
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+        path = self._build_segment_path(series_id, episode_number, segment_number)
+        path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return path
+
+    def load_segment(
+        self,
+        series_id: str,
+        episode_number: int,
+        segment_number: int,
+    ) -> dict[str, Any] | None:
+        path = self._build_segment_path(series_id, episode_number, segment_number)
+        if not path.exists():
+            return None
+
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("Segment record is not a JSON object")
+
+        return payload
+
+    def list_segments(self, series_id: str, episode_number: int | None = None) -> list[dict[str, Any]]:
+        safe_series_id = self._sanitize_id(series_id)
+        if not self.base_dir.exists():
+            return []
+
+        if episode_number is None:
+            pattern = f"series_{safe_series_id}_episode_*_segment_*.json"
+        else:
+            pattern = f"series_{safe_series_id}_episode_{episode_number}_segment_*.json"
+
+        segments = []
+        for path in sorted(self.base_dir.glob(pattern)):
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                segments.append(payload)
+
+        return sorted(
+            segments,
+            key=lambda segment: (
+                int(segment.get("episode_number") or 0),
+                int(segment.get("segment_number") or 0),
+            ),
+        )
+
     def list_episodes(self, series_id: str) -> list[dict[str, Any]]:
         safe_series_id = self._sanitize_id(series_id)
         if not self.base_dir.exists():
@@ -106,6 +163,17 @@ class PromptStore:
     def _build_episode_path(self, series_id: str, episode_number: int) -> Path:
         return self.base_dir / (
             f"series_{self._sanitize_id(series_id)}_episode_{episode_number}.json"
+        )
+
+    def _build_segment_path(
+        self,
+        series_id: str,
+        episode_number: int,
+        segment_number: int,
+    ) -> Path:
+        return self.base_dir / (
+            f"series_{self._sanitize_id(series_id)}_episode_{episode_number}"
+            f"_segment_{segment_number}.json"
         )
 
     def _sanitize_id(self, value: str) -> str:

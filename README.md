@@ -37,7 +37,12 @@ Optional:
 ```env
 LLM_PROVIDER=gemini
 GEMINI_ENABLE_FALLBACK_PROMPT=true
+SERIES_VIDEO_GENERATION_TIMEOUT_SECONDS=86400
 ```
+
+`SERIES_VIDEO_GENERATION_TIMEOUT_SECONDS` controls how long the series runner waits for
+each SeedMaker segment before marking it timed out. The default is 86400 seconds
+(24 hours).
 
 To use SiliconFlow instead of Gemini:
 
@@ -116,12 +121,27 @@ POST /api/series/generate
 Content-Type: application/json
 
 {
-  "topic": "coastline paradox",
-  "episode_count": 3
+  "topic": "为什么海岸线越量越长",
+  "episode_count": 2,
+  "episode_duration_seconds": 30,
+  "optional_style_direction": "信息漫画风，像两个地图角色争吵",
+  "visual_mode": "auto",
+  "audience_level": "beginner",
+  "style_intensity": "balanced"
 }
 ```
 
-Returns a local series id immediately with `queued` status. Planning, prompt generation, SeedMaker submission, and polling continue in the background. Episode count is limited to 1-5.
+Returns a local series id immediately with `queued` status. Planning, segment prompt generation, SeedMaker submission, and polling continue in the background.
+
+Rules:
+
+- `episode_count` is limited to 1-5.
+- `episode_duration_seconds` must be `15`, `30`, `45`, or `60`; missing values default to `15`.
+- SeedMaker still receives only 15-second jobs, so `segments_per_episode = episode_duration_seconds / 15`.
+- `total_segments` is currently limited to 20.
+- Missing `optional_style_direction` defaults to an empty string; missing `visual_mode` defaults to `auto`.
+- `visual_mode` can be `auto`, `realistic_microdrama`, `animated_comic`, `anthropomorphic_objects`, `prop_experiment`, `screenlife`, `business_drama`, `whiteboard_explainer`, or `whiteboard_comic`.
+- Completed SeedMaker outputs are accepted only when their measured duration is `<= 15.0` seconds. Over-length or unmeasurable clips fail the segment and are not used as future references.
 
 ### Check Series Status
 
@@ -129,7 +149,7 @@ Returns a local series id immediately with `queued` status. Planning, prompt gen
 GET /api/series/{series_id}/status
 ```
 
-Returns series progress, the generated series plan once planning finishes, continuity state, episode statuses, and any error.
+Returns series progress, the generated series plan once planning finishes, continuity state, nested episode/segment statuses, and any error. Progress includes `completed_segments`, `total_segments`, `completed_episodes`, and `total_episodes`.
 
 ### List Series Episodes
 
@@ -137,11 +157,11 @@ Returns series progress, the generated series plan once planning finishes, conti
 GET /api/series/{series_id}/episodes
 ```
 
-Returns per-episode JSON records including the episode plan, generated SeedMaker prompt, SeedMaker task id, reference video URL, output video URL when ready, and status.
+Returns per-episode JSON records. Each episode contains segment records with the segment plan, generated scene script, SeedMaker prompt, SeedMaker task id, previous video URL, output video URL when ready, continuity passport, quality check, error, and status.
 
 ## Notes
 
 - Generated prompt JSON files are stored locally in `generated_prompts/`.
-- Series generation stores one `series_<id>.json` record and one `series_<id>_episode_<n>.json` record per episode.
+- Series generation stores one canonical nested `series_<id>.json` record, compatibility `series_<id>_episode_<n>.json` records, and segment records named `series_<id>_episode_<n>_segment_<m>.json`.
 - Video outputs and generated prompt records are ignored by Git.
 - The frontend has its own README in `frontend/README.md` for Next.js-specific details.

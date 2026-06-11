@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import requests
 from fastapi import BackgroundTasks
 
 from routers.series import get_series_status
@@ -47,35 +48,83 @@ class FakeGeminiService:
         self,
         topic: str,
         episode_count: int,
+        episode_duration_seconds: int = 15,
+        segments_per_episode: int | None = None,
+        optional_style_direction: str = "",
+        visual_mode: str = "auto",
         audience_level: str | None = None,
         style_intensity: str | None = None,
         language: str = "Chinese",
     ) -> dict[str, object]:
+        segments_per_episode = segments_per_episode or episode_duration_seconds // 15
+        total_segments = episode_count * segments_per_episode
         self.calls.append(
             {
                 "type": "series_plan",
                 "topic": topic,
                 "episode_count": episode_count,
+                "episode_duration_seconds": episode_duration_seconds,
+                "segments_per_episode": segments_per_episode,
+                "optional_style_direction": optional_style_direction,
+                "visual_mode": visual_mode,
             }
         )
-        episode_plans = [
-            {
-                "episode_number": episode_number,
-                "episode_title": f"{topic} episode {episode_number}",
-                "learning_goal": f"learning goal {episode_number}",
-                "emotional_goal": f"emotional goal {episode_number}",
-                "dramatic_conflict": f"conflict {episode_number}",
-                "visual_hook": f"visual hook {episode_number}",
-                "script_summary": f"planned summary {episode_number}",
-                "cliffhanger_or_payoff": f"payoff {episode_number}",
-            }
-            for episode_number in range(1, episode_count + 1)
-        ]
+        episode_plans = []
+        for episode_number in range(1, episode_count + 1):
+            segments = []
+            for segment_number in range(1, segments_per_episode + 1):
+                global_segment_number = (episode_number - 1) * segments_per_episode + segment_number
+                segments.append(
+                    {
+                        "episode_number": episode_number,
+                        "segment_number": segment_number,
+                        "global_segment_number": global_segment_number,
+                        "segment_role": "opening" if global_segment_number == 1 else "continuation",
+                        "time_range_in_episode": f"{(segment_number - 1) * 15}-{segment_number * 15}秒",
+                        "learning_micro_goal": f"micro goal {global_segment_number}",
+                        "dramatic_function": f"dramatic function {global_segment_number}",
+                        "opening_state": f"opening state {global_segment_number}",
+                        "ending_state": f"ending state {global_segment_number}",
+                        "continuity_bridge_to_next_segment": f"bridge {global_segment_number}",
+                    }
+                )
+            episode_plans.append(
+                {
+                    "episode_number": episode_number,
+                    "episode_title": f"{topic} episode {episode_number}",
+                    "episode_duration_seconds": episode_duration_seconds,
+                    "segment_count": segments_per_episode,
+                    "episode_learning_goal": f"learning goal {episode_number}",
+                    "episode_emotional_goal": f"emotional goal {episode_number}",
+                    "episode_arc": f"planned arc {episode_number}",
+                    "learning_goal": f"learning goal {episode_number}",
+                    "emotional_goal": f"emotional goal {episode_number}",
+                    "dramatic_conflict": f"conflict {episode_number}",
+                    "visual_hook": f"visual hook {episode_number}",
+                    "script_summary": f"planned summary {episode_number}",
+                    "cliffhanger_or_payoff": f"payoff {episode_number}",
+                    "segments": segments,
+                }
+            )
         return {
             "series_title": f"{topic} series",
             "logline": f"A connected lesson about {topic}.",
             "topic": topic,
             "episode_count": episode_count,
+            "episode_duration_seconds": episode_duration_seconds,
+            "segments_per_episode": segments_per_episode,
+            "total_segments": total_segments,
+            "optional_style_direction": optional_style_direction,
+            "visual_mode": visual_mode,
+            "format_strategy": {
+                "visual_mode": "animated_comic" if visual_mode == "auto" else visual_mode,
+                "why_this_format": "fits the topic",
+                "character_or_visual_system": "two map characters",
+                "continuity_risk": "character and prop consistency",
+                "seedmaker_feasibility": "one action per segment",
+                "style_rules": "Chinese prompts",
+                "what_to_preserve_across_segments": "same visual system",
+            },
             "audience_level": audience_level or "beginner",
             "style_intensity": style_intensity or "balanced",
             "language": language,
@@ -99,44 +148,53 @@ class FakeGeminiService:
             "episodes": episode_plans,
         }
 
-    async def generate_episode_prompt(
+    async def generate_segment_prompt(
         self,
         series_plan: dict[str, object],
+        episode_plan: dict[str, object],
+        segment_plan: dict[str, object],
         episode_number: int,
-        previous_episode_script: str | None = None,
-        previous_video_url: str | None = None,
+        segment_number: int,
+        global_segment_number: int,
+        segment_count_in_episode: int,
         continuity_state: dict[str, object] | None = None,
+        previous_segment_script: str | None = None,
+        previous_segment_video_url: str | None = None,
     ) -> dict[str, object]:
         topic = str(series_plan["topic"])
         self.calls.append(
             {
-                "type": "episode_prompt",
+                "type": "segment_prompt",
                 "topic": topic,
                 "episode_number": episode_number,
-                "previous_episode_script": previous_episode_script,
-                "previous_video_url": previous_video_url,
+                "segment_number": segment_number,
+                "global_segment_number": global_segment_number,
+                "previous_segment_script": previous_segment_script,
+                "previous_segment_video_url": previous_segment_video_url,
             }
         )
         return {
             "episode_number": episode_number,
-            "episode_title": f"{topic} episode {episode_number}",
-            "script_summary": f"{topic} scripted summary {episode_number}",
-            "episode_summary": f"{topic} scripted summary {episode_number}",
-            "continuity_notes": f"carry forward episode {episode_number}",
+            "segment_number": segment_number,
+            "global_segment_number": global_segment_number,
+            "episode_title": f"{topic} episode {episode_number} segment {segment_number}",
+            "script_summary": f"{topic} scripted summary segment {global_segment_number}",
+            "episode_summary": f"{topic} scripted summary segment {global_segment_number}",
+            "continuity_notes": f"carry forward segment {global_segment_number}",
             "continuity_passport": {
                 "character_identity": "same two characters",
                 "wardrobe": "same clothes",
                 "location_lock": "same workshop",
                 "lighting_state": "same side light",
                 "object_anchor": "red notebook",
-                "object_state_end": f"state after episode {episode_number}",
+                "object_state_end": f"state after segment {global_segment_number}",
                 "emotional_state_end": "tension unresolved",
                 "last_frame_description": "notebook held in close-up",
                 "next_opening_action": "continue from the notebook",
                 "unresolved_thread": "the argument continues",
                 "do_not_reset": True,
             },
-            "seedmaker_prompt": f"{topic} seedmaker prompt episode {episode_number}",
+            "seedmaker_prompt": f"{topic} 中文 SeedMaker prompt segment {global_segment_number}",
             "original_quality_score": 9,
             "final_quality_score": 9,
             "quality_check": {"revision_attempted": False},
@@ -144,8 +202,14 @@ class FakeGeminiService:
 
 
 class FakeSeedMakerService:
-    def __init__(self, fail_on_episode: int | None = None) -> None:
+    def __init__(
+        self,
+        fail_on_episode: int | None = None,
+        *,
+        duration_by_task_id: dict[str, float] | None = None,
+    ) -> None:
         self.fail_on_episode = fail_on_episode
+        self.duration_by_task_id = duration_by_task_id or {}
         self.created_tasks: list[dict[str, object]] = []
 
     async def create_video_task(
@@ -173,11 +237,26 @@ class FakeSeedMakerService:
         return {
             "status": "succeeded",
             "videoUrl": f"https://video.example/{task_id}.mp4",
+            "videoDurationSeconds": self.duration_by_task_id.get(task_id, 15.0),
             "prompt": f"stored prompt for {task_id}",
         }
 
+    async def probe_video_duration_seconds(self, video_url: str) -> float:
+        task_id = video_url.rsplit("/", 1)[-1].removesuffix(".mp4")
+        return self.duration_by_task_id.get(task_id, 15.0)
+
     def resolve_asset_url(self, value: str) -> str:
         return f"https://video.example/{value}"
+
+
+class MissingDurationSeedMakerService(FakeSeedMakerService):
+    async def poll_task_status(self, task_id: str) -> dict[str, object]:
+        data = await super().poll_task_status(task_id)
+        data.pop("videoDurationSeconds", None)
+        return data
+
+    async def probe_video_duration_seconds(self, video_url: str) -> float:
+        raise ValueError("mock unreadable video duration")
 
 
 class SubmitTimeoutSeedMakerService(FakeSeedMakerService):
@@ -213,6 +292,10 @@ class SlowPlanningGeminiService(FakeGeminiService):
         self,
         topic: str,
         episode_count: int,
+        episode_duration_seconds: int = 15,
+        segments_per_episode: int | None = None,
+        optional_style_direction: str = "",
+        visual_mode: str = "auto",
         audience_level: str | None = None,
         style_intensity: str | None = None,
         language: str = "Chinese",
@@ -221,22 +304,60 @@ class SlowPlanningGeminiService(FakeGeminiService):
         return await super().generate_series_plan(
             topic=topic,
             episode_count=episode_count,
+            episode_duration_seconds=episode_duration_seconds,
+            segments_per_episode=segments_per_episode,
+            optional_style_direction=optional_style_direction,
+            visual_mode=visual_mode,
             audience_level=audience_level,
             style_intensity=style_intensity,
             language=language,
         )
 
 
-class FailingEpisodePromptGeminiService(FakeGeminiService):
-    async def generate_episode_prompt(
+class FailingSegmentPromptGeminiService(FakeGeminiService):
+    async def generate_segment_prompt(
         self,
         series_plan: dict[str, object],
+        episode_plan: dict[str, object],
+        segment_plan: dict[str, object],
         episode_number: int,
-        previous_episode_script: str | None = None,
-        previous_video_url: str | None = None,
+        segment_number: int,
+        global_segment_number: int,
+        segment_count_in_episode: int,
         continuity_state: dict[str, object] | None = None,
+        previous_segment_script: str | None = None,
+        previous_segment_video_url: str | None = None,
     ) -> dict[str, object]:
-        raise RuntimeError("mock episode prompt failure")
+        raise RuntimeError("mock segment prompt failure")
+
+
+class SlowSegmentPromptGeminiService(FakeGeminiService):
+    async def generate_segment_prompt(
+        self,
+        series_plan: dict[str, object],
+        episode_plan: dict[str, object],
+        segment_plan: dict[str, object],
+        episode_number: int,
+        segment_number: int,
+        global_segment_number: int,
+        segment_count_in_episode: int,
+        continuity_state: dict[str, object] | None = None,
+        previous_segment_script: str | None = None,
+        previous_segment_video_url: str | None = None,
+    ) -> dict[str, object]:
+        await asyncio.sleep(1)
+        return await super().generate_segment_prompt(
+            series_plan=series_plan,
+            episode_plan=episode_plan,
+            segment_plan=segment_plan,
+            episode_number=episode_number,
+            segment_number=segment_number,
+            global_segment_number=global_segment_number,
+            segment_count_in_episode=segment_count_in_episode,
+            continuity_state=continuity_state,
+            previous_segment_script=previous_segment_script,
+            previous_segment_video_url=previous_segment_video_url,
+        )
 
 
 class FakeSeriesRunner:
@@ -248,15 +369,28 @@ class FakeSeriesRunner:
         topic: str,
         episode_count: int,
         *,
+        episode_duration_seconds: int = 15,
+        optional_style_direction: str = "",
+        visual_mode: str = "auto",
         style_intensity: str | None = None,
         audience_level: str | None = None,
         language: str = "Chinese",
         mode: str = "educational_microdrama",
     ) -> dict[str, object]:
+        segments_per_episode = episode_duration_seconds // 15
+        total_segments = episode_count * segments_per_episode
         return {
             "series_id": "series-for-route-test",
             "topic": topic,
             "episode_count": episode_count,
+            "episode_duration_seconds": episode_duration_seconds,
+            "segments_per_episode": segments_per_episode,
+            "completed_segments": 0,
+            "total_segments": total_segments,
+            "completed_episodes": 0,
+            "total_episodes": episode_count,
+            "optional_style_direction": optional_style_direction,
+            "visual_mode": visual_mode,
             "style_intensity": style_intensity,
             "audience_level": audience_level,
             "language": language,
@@ -264,6 +398,7 @@ class FakeSeriesRunner:
             "status": "queued",
             "status_detail": "Queued for series planning.",
             "series_plan": None,
+            "episodes": [],
             "continuity_state": None,
             "created_at": "2026-01-01T00:00:00+00:00",
             "updated_at": "2026-01-01T00:00:00+00:00",
@@ -321,22 +456,22 @@ class SeriesFlowTests(unittest.TestCase):
                     calls = gemini.calls
                     self.assertEqual(calls[0]["type"], "series_plan")
                     self.assertTrue(
-                        all(call["type"] == "episode_prompt" for call in calls[1:])
+                        all(call["type"] == "segment_prompt" for call in calls[1:])
                     )
                     self.assertEqual(len(seedmaker.created_tasks), episode_count)
 
-                    episode_calls = calls[1:]
-                    self.assertIsNone(episode_calls[0]["previous_episode_script"])
-                    self.assertIsNone(episode_calls[0]["previous_video_url"])
+                    segment_calls = calls[1:]
+                    self.assertIsNone(segment_calls[0]["previous_segment_script"])
+                    self.assertIsNone(segment_calls[0]["previous_segment_video_url"])
                     self.assertIsNone(seedmaker.created_tasks[0]["reference_video_url"])
 
-                    for index, episode_call in enumerate(episode_calls[1:], start=2):
-                        self.assertEqual(
-                            episode_call["previous_episode_script"],
-                            f"{topic} seedmaker prompt episode {index - 1}",
+                    for index, segment_call in enumerate(segment_calls[1:], start=2):
+                        self.assertIn(
+                            f"{topic} 中文 SeedMaker prompt segment {index - 1}",
+                            str(segment_call["previous_segment_script"]),
                         )
                         self.assertEqual(
-                            episode_call["previous_video_url"],
+                            segment_call["previous_segment_video_url"],
                             f"https://video.example/task-{index - 1}.mp4",
                         )
                         self.assertEqual(
@@ -349,18 +484,20 @@ class SeriesFlowTests(unittest.TestCase):
 
                     self.assertEqual(status.status, "completed")
                     self.assertEqual(status.current_episode, episode_count)
+                    self.assertEqual(status.completed_segments, episode_count)
+                    self.assertEqual(status.total_segments, episode_count)
                     self.assertEqual(len(status.episodes), episode_count)
                     self.assertIsNotNone(status.series_plan)
-                    self.assertFalse(status.episodes[0].previous_episode_script_used)
-                    self.assertFalse(status.episodes[0].previous_video_reference_used)
+                    self.assertEqual(len(status.episodes[0].segments), 1)
+                    self.assertFalse(status.episodes[0].segments[0].previous_video_url)
                     for episode in status.episodes[1:]:
-                        self.assertTrue(episode.previous_episode_script_used)
-                        self.assertTrue(episode.previous_video_reference_used)
+                        self.assertTrue(episode.segments[0].previous_video_url)
 
                     series_path = Path(tmpdir) / f"series_{series['series_id']}.json"
                     self.assertTrue(series_path.exists())
                     saved_series = json.loads(series_path.read_text(encoding="utf-8"))
                     self.assertEqual(saved_series["series_plan"]["topic"], topic)
+                    self.assertEqual(saved_series["completed_segments"], episode_count)
 
                     for episode_number in range(1, episode_count + 1):
                         episode_path = (
@@ -372,8 +509,159 @@ class SeriesFlowTests(unittest.TestCase):
                             episode_path.read_text(encoding="utf-8")
                         )
                         self.assertEqual(saved_episode["status"], "completed")
-                        self.assertIn("seedmaker prompt", saved_episode["prompt"])
-                        self.assertIn("script_summary", saved_episode["script"])
+                        self.assertEqual(saved_episode["segments"][0]["status"], "completed")
+                        self.assertIn(
+                            "SeedMaker prompt",
+                            saved_episode["segments"][0]["seedmaker_prompt"],
+                        )
+
+    def test_manual_chinese_segmented_series_example(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            gemini = FakeGeminiService()
+            seedmaker = FakeSeedMakerService()
+            runner = SeriesRunner(
+                gemini=gemini,
+                seedmaker=seedmaker,
+                prompt_store=store,
+                poll_interval_seconds=0,
+            )
+
+            series = asyncio.run(
+                runner.create_series(
+                    topic="为什么海岸线越量越长",
+                    episode_count=2,
+                    episode_duration_seconds=30,
+                    visual_mode="auto",
+                    optional_style_direction="信息漫画风，像两个地图角色争吵",
+                    audience_level="beginner",
+                    style_intensity="balanced",
+                )
+            )
+            asyncio.run(runner.run_series(str(series["series_id"])))
+
+            saved_series = store.load_series(str(series["series_id"]))
+            self.assertIsNotNone(saved_series)
+            assert saved_series is not None
+            self.assertEqual(saved_series["total_segments"], 4)
+            self.assertEqual(saved_series["completed_segments"], 4)
+            self.assertEqual(len(saved_series["episodes"]), 2)
+            self.assertTrue(
+                all(len(episode["segments"]) == 2 for episode in saved_series["episodes"])
+            )
+            self.assertEqual(
+                saved_series["series_plan"]["format_strategy"]["visual_mode"],
+                "animated_comic",
+            )
+
+            segment_calls = [call for call in gemini.calls if call["type"] == "segment_prompt"]
+            self.assertEqual(len(segment_calls), 4)
+            self.assertIsNone(segment_calls[0]["previous_segment_video_url"])
+            self.assertEqual(
+                segment_calls[1]["previous_segment_video_url"],
+                "https://video.example/task-1.mp4",
+            )
+            self.assertEqual(
+                segment_calls[2]["previous_segment_video_url"],
+                "https://video.example/task-2.mp4",
+            )
+
+            prompts = [
+                segment["seedmaker_prompt"]
+                for episode in saved_series["episodes"]
+                for segment in episode["segments"]
+            ]
+            self.assertTrue(all("中文" in prompt for prompt in prompts))
+            self.assertTrue(all("live-action" not in prompt.lower() for prompt in prompts))
+
+    def test_exact_15_second_output_completes_and_can_be_referenced(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            gemini = FakeGeminiService()
+            seedmaker = FakeSeedMakerService(
+                duration_by_task_id={"task-1": 15.0, "task-2": 15.0},
+            )
+            runner = SeriesRunner(
+                gemini=gemini,
+                seedmaker=seedmaker,
+                prompt_store=store,
+                poll_interval_seconds=0,
+            )
+
+            series = asyncio.run(
+                runner.create_series(topic="dopamine loop", episode_count=2)
+            )
+            asyncio.run(runner.run_series(str(series["series_id"])))
+
+            saved_series = store.load_series(str(series["series_id"]))
+            self.assertIsNotNone(saved_series)
+            assert saved_series is not None
+            self.assertEqual(saved_series["status"], "completed")
+            first_segment = saved_series["episodes"][0]["segments"][0]
+            second_segment = saved_series["episodes"][1]["segments"][0]
+            self.assertEqual(first_segment["output_duration_seconds"], 15.0)
+            self.assertEqual(first_segment["duration_check_status"], "passed_metadata")
+            self.assertEqual(
+                second_segment["previous_video_url"],
+                "https://video.example/task-1.mp4",
+            )
+            self.assertEqual(
+                seedmaker.created_tasks[1]["reference_video_url"],
+                "https://video.example/task-1.mp4",
+            )
+
+    def test_over_15_second_output_fails_strictly_and_does_not_advance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            seedmaker = FakeSeedMakerService(duration_by_task_id={"task-1": 15.00001})
+            runner = SeriesRunner(
+                gemini=FakeGeminiService(),
+                seedmaker=seedmaker,
+                prompt_store=store,
+                poll_interval_seconds=0,
+            )
+
+            series = asyncio.run(
+                runner.create_series(topic="dopamine loop", episode_count=2)
+            )
+            with patch("services.series_runner.logger.exception"):
+                asyncio.run(runner.run_series(str(series["series_id"])))
+
+            saved_series = store.load_series(str(series["series_id"]))
+            self.assertIsNotNone(saved_series)
+            assert saved_series is not None
+            self.assertEqual(saved_series["status"], "failed")
+            segment = saved_series["episodes"][0]["segments"][0]
+            self.assertEqual(segment["status"], "duration_exceeded")
+            self.assertEqual(segment["output_duration_seconds"], 15.00001)
+            self.assertEqual(segment["rejected_video_url"], "https://video.example/task-1.mp4")
+            self.assertIsNone(segment["output_video_url"])
+            self.assertEqual(len(seedmaker.created_tasks), 1)
+
+    def test_missing_duration_fails_strictly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            runner = SeriesRunner(
+                gemini=FakeGeminiService(),
+                seedmaker=MissingDurationSeedMakerService(),
+                prompt_store=store,
+                poll_interval_seconds=0,
+            )
+
+            series = asyncio.run(
+                runner.create_series(topic="dopamine loop", episode_count=1)
+            )
+            with patch("services.series_runner.logger.exception"):
+                asyncio.run(runner.run_series(str(series["series_id"])))
+
+            saved_series = store.load_series(str(series["series_id"]))
+            self.assertIsNotNone(saved_series)
+            assert saved_series is not None
+            segment = saved_series["episodes"][0]["segments"][0]
+            self.assertEqual(saved_series["status"], "failed")
+            self.assertEqual(segment["status"], "duration_check_failed")
+            self.assertEqual(segment["duration_check_status"], "failed")
+            self.assertIn("Could not prove generated video duration", segment["error"])
 
     def test_single_video_endpoint_still_works(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -445,15 +733,113 @@ class SeriesFlowTests(unittest.TestCase):
             self.assertIsNotNone(saved_series)
             assert saved_series is not None
             self.assertEqual(saved_series["status"], "failed")
-            self.assertIn("TimeoutError", saved_series["error_message"])
+            self.assertIn(
+                "Series planning timed out after 0.01 seconds",
+                saved_series["error_message"],
+            )
             self.assertEqual(seedmaker.created_tasks, [])
 
-    def test_seedmaker_is_not_called_when_episode_prompt_fails(self) -> None:
+    def test_series_runner_reads_planning_timeout_from_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            with patch.dict(
+                os.environ,
+                {"SERIES_PLANNING_TIMEOUT_SECONDS": "42.5"},
+                clear=False,
+            ):
+                runner = SeriesRunner(
+                    gemini=FakeGeminiService(),
+                    seedmaker=FakeSeedMakerService(),
+                    prompt_store=store,
+                )
+
+            self.assertEqual(runner.planning_timeout_seconds, 42.5)
+
+    def test_series_runner_reads_segment_prompt_timeout_from_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            with patch.dict(
+                os.environ,
+                {"SERIES_SEGMENT_PROMPT_TIMEOUT_SECONDS": "12.5"},
+                clear=False,
+            ):
+                runner = SeriesRunner(
+                    gemini=FakeGeminiService(),
+                    seedmaker=FakeSeedMakerService(),
+                    prompt_store=store,
+                )
+
+            self.assertEqual(runner.segment_prompt_timeout_seconds, 12.5)
+
+    def test_series_runner_uses_long_default_video_generation_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            with patch.dict(
+                os.environ,
+                {"SERIES_VIDEO_GENERATION_TIMEOUT_SECONDS": ""},
+                clear=False,
+            ):
+                runner = SeriesRunner(
+                    gemini=FakeGeminiService(),
+                    seedmaker=FakeSeedMakerService(),
+                    prompt_store=store,
+                )
+
+            self.assertEqual(runner.video_generation_timeout_seconds, 24 * 60 * 60)
+
+    def test_series_runner_reads_video_generation_timeout_from_environment(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            with patch.dict(
+                os.environ,
+                {"SERIES_VIDEO_GENERATION_TIMEOUT_SECONDS": "7200"},
+                clear=False,
+            ):
+                runner = SeriesRunner(
+                    gemini=FakeGeminiService(),
+                    seedmaker=FakeSeedMakerService(),
+                    prompt_store=store,
+                )
+
+            self.assertEqual(runner.video_generation_timeout_seconds, 7200)
+
+    def test_seedmaker_is_not_called_when_segment_prompt_times_out(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             store = PromptStore(Path(tmpdir))
             seedmaker = FakeSeedMakerService()
             runner = SeriesRunner(
-                gemini=FailingEpisodePromptGeminiService(),
+                gemini=SlowSegmentPromptGeminiService(),
+                seedmaker=seedmaker,
+                prompt_store=store,
+                poll_interval_seconds=0,
+                segment_prompt_timeout_seconds=0.01,
+            )
+
+            series = asyncio.run(
+                runner.create_series(topic="dopamine loop", episode_count=2)
+            )
+            with patch("services.series_runner.logger.exception"):
+                asyncio.run(runner.run_series(str(series["series_id"])))
+
+            saved_series = store.load_series(str(series["series_id"]))
+            self.assertIsNotNone(saved_series)
+            assert saved_series is not None
+            self.assertEqual(saved_series["status"], "failed")
+            self.assertIn(
+                "Episode 1 Segment 1 prompt generation timed out after 0.01 seconds",
+                saved_series["error_message"],
+            )
+            segment = saved_series["episodes"][0]["segments"][0]
+            self.assertEqual(segment["status"], "prompt_timeout")
+            self.assertIn("prompt generation timed out", segment["error"])
+            self.assertEqual(seedmaker.created_tasks, [])
+
+    def test_seedmaker_is_not_called_when_segment_prompt_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            store = PromptStore(Path(tmpdir))
+            seedmaker = FakeSeedMakerService()
+            runner = SeriesRunner(
+                gemini=FailingSegmentPromptGeminiService(),
                 seedmaker=seedmaker,
                 prompt_store=store,
                 poll_interval_seconds=0,
@@ -469,7 +855,7 @@ class SeriesFlowTests(unittest.TestCase):
             self.assertIsNotNone(saved_series)
             assert saved_series is not None
             self.assertEqual(saved_series["status"], "failed")
-            self.assertIn("mock episode prompt failure", saved_series["error_message"])
+            self.assertIn("mock segment prompt failure", saved_series["error_message"])
             self.assertEqual(seedmaker.created_tasks, [])
 
     def test_seedmaker_submit_timeout_is_saved_on_episode(self) -> None:
@@ -498,7 +884,8 @@ class SeriesFlowTests(unittest.TestCase):
             episode_2 = store.load_episode(str(series["series_id"]), 2)
             self.assertIsNotNone(episode_1)
             assert episode_1 is not None
-            self.assertEqual(episode_1["status"], "submit_timeout")
+            self.assertEqual(episode_1["status"], "failed")
+            self.assertEqual(episode_1["segments"][0]["status"], "submit_timeout")
             self.assertIsNone(episode_2)
 
     def test_seedmaker_generation_timeout_stops_series_continuity(self) -> None:
@@ -528,7 +915,8 @@ class SeriesFlowTests(unittest.TestCase):
             episode_2 = store.load_episode(str(series["series_id"]), 2)
             self.assertIsNotNone(episode_1)
             assert episode_1 is not None
-            self.assertEqual(episode_1["status"], "generation_timeout")
+            self.assertEqual(episode_1["status"], "failed")
+            self.assertEqual(episode_1["segments"][0]["status"], "generation_timeout")
             self.assertIsNone(episode_2)
 
     def test_seedmaker_retryable_poll_error_does_not_fail_series(self) -> None:
@@ -558,7 +946,15 @@ class SeriesFlowTests(unittest.TestCase):
             self.assertIsNotNone(episode_1)
             assert episode_1 is not None
             self.assertEqual(episode_1["status"], "completed")
-            self.assertEqual(episode_1["video_url"], "https://video.example/task-1.mp4")
+            self.assertEqual(
+                episode_1["segments"][0]["output_video_url"],
+                "https://video.example/task-1.mp4",
+            )
+            self.assertIsNone(episode_1["segments"][0]["error"])
+            self.assertEqual(
+                episode_1["segments"][0]["last_poll_error"],
+                "mock transient SSL EOF",
+            )
 
     def test_seedmaker_reference_video_uses_reference_video_role(self) -> None:
         with patch.dict(os.environ, {"SEEDMAKER_API_KEY": "test-key"}, clear=False):
@@ -591,6 +987,30 @@ class SeriesFlowTests(unittest.TestCase):
                 },
             ],
         )
+
+    def test_seedmaker_post_retries_transient_ssl_error(self) -> None:
+        with patch.dict(os.environ, {"SEEDMAKER_API_KEY": "test-key"}, clear=False):
+            seedmaker = SeedMakerService()
+
+        response = requests.Response()
+        response.status_code = 200
+        response._content = b'{"data":{"id":"task-1"}}'
+
+        with (
+            patch(
+                "services.seedmaker.requests.request",
+                side_effect=[
+                    requests.exceptions.SSLError("mock ssl eof"),
+                    response,
+                ],
+            ) as request_mock,
+            patch("time.sleep") as sleep_mock,
+        ):
+            payload = seedmaker._post_json("/tasks", {"prompt": "make a video"})
+
+        self.assertEqual(payload, {"data": {"id": "task-1"}})
+        self.assertEqual(request_mock.call_count, 2)
+        sleep_mock.assert_called_once_with(2)
 
     def test_seedmaker_rejects_invalid_content_type_before_api_call(self) -> None:
         with patch.dict(os.environ, {"SEEDMAKER_API_KEY": "test-key"}, clear=False):
@@ -630,6 +1050,52 @@ class SeriesFlowTests(unittest.TestCase):
 
         self.assertEqual(payload, {"seedmaker_prompt": "ready"})
 
+    def test_json_object_is_extracted_from_wrapped_model_text(self) -> None:
+        with patch.dict("os.environ", {"LLM_PROVIDER": "siliconflow"}, clear=False):
+            service = GeminiService()
+
+        payload = service._parse_json_content(
+            'Here is the JSON:\n{"seedmaker_prompt": "ready",}\nDone.',
+            provider_label="SiliconFlow",
+        )
+
+        self.assertEqual(payload, {"seedmaker_prompt": "ready"})
+
+    def test_siliconflow_timeout_and_retries_are_configurable(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "LLM_PROVIDER": "siliconflow",
+                "SILICONFLOW_TIMEOUT_SECONDS": "12.5",
+                "SILICONFLOW_MAX_RETRIES": "0",
+            },
+            clear=False,
+        ):
+            service = GeminiService()
+
+        self.assertEqual(service._siliconflow_timeout_seconds, 12.5)
+        self.assertEqual(service._siliconflow_max_retries, 0)
+
+    def test_openai_compatible_provider_reads_environment(self) -> None:
+        with patch.dict(
+            "os.environ",
+            {
+                "LLM_PROVIDER": "openai_compatible",
+                "LLM_BASE_URL": "https://newapi.deepwisdom.ai/v1",
+                "LLM_MODEL": "gpt-5.4",
+                "LLM_TIMEOUT_SECONDS": "22.5",
+                "LLM_MAX_RETRIES": "0",
+            },
+            clear=False,
+        ):
+            service = GeminiService()
+
+        self.assertEqual(service.provider, "openai_compatible")
+        self.assertEqual(service._openai_compatible_base_url, "https://newapi.deepwisdom.ai/v1")
+        self.assertEqual(service._openai_compatible_model, "gpt-5.4")
+        self.assertEqual(service._openai_compatible_timeout_seconds, 22.5)
+        self.assertEqual(service._openai_compatible_max_retries, 0)
+
     def test_single_prompt_defaults_to_chinese_finished_video_content(self) -> None:
         with patch.dict("os.environ", {"LLM_PROVIDER": "siliconflow"}, clear=False):
             service = GeminiService()
@@ -638,15 +1104,87 @@ class SeriesFlowTests(unittest.TestCase):
 
         async def fake_generate_json(prompt: str, schema: dict[str, object]) -> dict[str, object]:
             captured_prompts.append(prompt)
-            return {"seedmaker_prompt": "中文对白，中文字幕，口型与中文对白同步"}
+            return {"seedmaker_prompt": "中文对白，关键画面文字，口型与中文对白同步"}
 
         service._generate_json = fake_generate_json  # type: ignore[method-assign]
 
         prompt = asyncio.run(service.generate_director_script("coastline paradox"))
 
-        self.assertEqual(prompt, "中文对白，中文字幕，口型与中文对白同步")
+        self.assertEqual(prompt, "中文对白，关键画面文字，口型与中文对白同步")
         self.assertIn("成片中观众听到和看到的内容也全部用中文", captured_prompts[0])
+        self.assertNotIn("中文字幕", captured_prompts[0])
+        self.assertNotIn("字幕清晰", captured_prompts[0])
         self.assertNotIn("Audience-facing finished-video content must be English", captured_prompts[0])
+
+    def test_whiteboard_visual_mode_is_supported(self) -> None:
+        with patch.dict("os.environ", {"LLM_PROVIDER": "siliconflow"}, clear=False):
+            service = GeminiService()
+
+        self.assertEqual(
+            service._resolve_visual_mode({"visual_mode": "whiteboard_explainer"}),
+            "whiteboard_explainer",
+        )
+        self.assertEqual(
+            service._fallback_visual_mode(
+                visual_mode="auto",
+                optional_style_direction="like LaminaLabs whiteboard explainer",
+            ),
+            "whiteboard_explainer",
+        )
+
+        template = service._seedmaker_style_template("whiteboard_explainer")
+        self.assertIn("白板手绘解释器", template)
+        outline = service._seedmaker_production_outline(
+            visual_mode="whiteboard_explainer",
+            episode_number=1,
+            previous_video_url=None,
+            continuity_identity_rule=service._visual_mode_continuity_rule("whiteboard_explainer"),
+        )
+        self.assertIn("【白板视觉系统】", outline)
+        self.assertNotIn("【人物/视觉系统】", outline)
+
+        request = SeriesGenerateRequest(
+            topic="coastline paradox",
+            episode_count=1,
+            visual_mode="whiteboard_explainer",
+        )
+        self.assertEqual(request.visual_mode, "whiteboard_explainer")
+
+    def test_whiteboard_comic_visual_mode_is_supported(self) -> None:
+        with patch.dict("os.environ", {"LLM_PROVIDER": "siliconflow"}, clear=False):
+            service = GeminiService()
+
+        self.assertEqual(
+            service._resolve_visual_mode({"visual_mode": "whiteboard_comic"}),
+            "whiteboard_comic",
+        )
+        self.assertEqual(
+            service._fallback_visual_mode(
+                visual_mode="auto",
+                optional_style_direction="typical YouTube comic whiteboard",
+            ),
+            "whiteboard_comic",
+        )
+
+        template = service._seedmaker_style_template("whiteboard_comic")
+        self.assertIn("YouTube漫画白板", template)
+        self.assertIn("不使用真人写实镜头", template)
+        outline = service._seedmaker_production_outline(
+            visual_mode="whiteboard_comic",
+            episode_number=1,
+            previous_video_url=None,
+            continuity_identity_rule=service._visual_mode_continuity_rule("whiteboard_comic"),
+        )
+        self.assertIn("【漫画白板视觉系统】", outline)
+        self.assertIn("2D涂鸦角色", outline)
+        self.assertNotIn("【人物/视觉系统】", outline)
+
+        request = SeriesGenerateRequest(
+            topic="coastline paradox",
+            episode_count=1,
+            visual_mode="whiteboard_comic",
+        )
+        self.assertEqual(request.visual_mode, "whiteboard_comic")
 
     def test_series_plan_normalizes_single_episode_siliconflow_shape(self) -> None:
         with patch.dict("os.environ", {"LLM_PROVIDER": "siliconflow"}, clear=False):
@@ -699,7 +1237,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "报告被摔在紧张的办公室桌面上。",
                             "action": "角色A把报告推到角色B面前。",
                             "dialogue": "你把热闹当需求了！",
-                            "caption": "你把热闹当需求了",
+                            "screen_text": "错误指标",
                             "sound": "纸张拍桌声，房间底噪",
                             "emotion": "愤怒和难以置信",
                         },
@@ -707,7 +1245,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "两人盯着仪表盘。",
                             "action": "角色B指着点击量，急着证明自己没错。",
                             "dialogue": "点击越多，需求不就越大吗？",
-                            "caption": "点击不等于需求",
+                            "screen_text": "点击量",
                             "sound": "键盘轻响，急促呼吸",
                             "emotion": "防御的确定感开始松动",
                         },
@@ -715,7 +1253,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "付费订单列的极近特写。",
                             "action": "角色A用红笔圈出付费订单。",
                             "dialogue": "愿意付钱，才叫需求。",
-                            "caption": "证据在订单里",
+                            "screen_text": "付费订单",
                             "sound": "环境声突然压低",
                             "emotion": "克制的反转",
                         },
@@ -723,7 +1261,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "镜头定格在付费订单列。",
                             "action": "角色A看着报告说出金句。",
                             "dialogue": "付费才算数。",
-                            "caption": "付费才算数。你会看哪个指标？",
+                            "screen_text": "付费才算数",
                             "sound": "轻微落点声",
                             "emotion": "清晰收束",
                         },
@@ -732,10 +1270,10 @@ class SeriesFlowTests(unittest.TestCase):
             if "Seedance / SeedMaker 视频 AI 技术提示词工程师" in prompt:
                 return {
                     "seedmaker_prompt": (
-                        "15秒，9:16竖屏，写实教育微短剧风格，口型与中文对白同步，中文字幕清晰位于画面下三分之一。\n"
+                        "15秒，9:16竖屏，写实教育微短剧风格，口型与中文对白同步，关键画面文字清晰。\n"
                         "【承接要求】这是第一段，建立人物、场景、道具、错误信念和第一冲突。\n"
                         "【镜头与剧情】0–3秒：报告拍桌。对白：A：“你把热闹当需求了！”\n"
-                        "12–15秒：对白：A：“付费才算数。” 字幕：“付费才算数。你会看哪个指标？”"
+                        "12–15秒：对白：A：“付费才算数。” 画面文字：“付费才算数”"
                     ),
                     "continuity_notes": "角色B被付费订单列噎住，红笔圈住订单列，紧张延续。",
                     "continuity_passport": {
@@ -823,6 +1361,7 @@ class SeriesFlowTests(unittest.TestCase):
             "付费才算数。",
         )
         self.assertIn("口型与中文对白同步", payload["seedmaker_prompt"])
+        self.assertNotIn("字幕", payload["seedmaker_prompt"])
         self.assertNotIn("English educational microdrama", payload["seedmaker_prompt"])
         self.assertEqual(payload["cover_copy"]["big_title"], "点击撒谎")
         self.assertEqual(len(payload["hashtags"]), 8)
@@ -847,7 +1386,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "同一张桌边，角色B拿起上一段的报告。",
                             "action": "角色B指着红圈反问。",
                             "dialogue": "那点击量一点用都没有？",
-                            "caption": "点击量真的没用吗",
+                            "screen_text": "点击量",
                             "sound": "纸张摩擦声",
                             "emotion": "不服气",
                         },
@@ -855,7 +1394,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "红圈和点击量列同框。",
                             "action": "角色B把点击量列推到镜头前。",
                             "dialogue": "人越多，当然越好卖。",
-                            "caption": "人多不等于会买",
+                            "screen_text": "人多",
                             "sound": "手指敲纸声",
                             "emotion": "固执",
                         },
@@ -863,7 +1402,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "角色A把退款列圈出来。",
                             "action": "红笔慢慢落在退款数据上。",
                             "dialogue": "看，退得更多。",
-                            "caption": "后果也要算",
+                            "screen_text": "退款列",
                             "sound": "笔尖划纸声",
                             "emotion": "反转压住争辩",
                         },
@@ -871,7 +1410,7 @@ class SeriesFlowTests(unittest.TestCase):
                             "visual": "镜头停在退款列和订单列之间。",
                             "action": "角色A把报告放回桌面。",
                             "dialogue": "热闹会骗人。",
-                            "caption": "热闹会骗人。你会看退款吗？",
+                            "screen_text": "热闹会骗人",
                             "sound": "轻微落点声",
                             "emotion": "留下悬念",
                         },
@@ -880,9 +1419,9 @@ class SeriesFlowTests(unittest.TestCase):
             if "Seedance / SeedMaker 视频 AI 技术提示词工程师" in prompt:
                 return {
                     "seedmaker_prompt": (
-                        "15秒，9:16竖屏，写实教育微短剧风格，口型与中文对白同步，中文字幕清晰位于画面下三分之一。\n"
-                        "【承接要求】承接上一段视频，保持同一人物、同一服装、同一场景逻辑、同一光线方向、同一道具状态、同一情绪发展，不重新开场。上一段视频用于参考人物外观、服装、场景光影、镜头节奏、情绪状态和最后一帧构图。\n"
-                        "@上一段视频用于参考人物外观、服装、场景光影、镜头节奏、情绪状态和最后一帧构图，不改变人物身份，不重新开场。"
+                        "15秒，9:16竖屏，写实教育微短剧风格，口型与中文对白同步，关键画面文字清晰。\n"
+                        "【承接要求】承接上一段视频，保持同一人物/视觉角色、同一服装/造型、同一场景/画布逻辑、同一光线/画面规则、同一道具/图形状态、同一情绪发展，不重新开场。上一段视频用于参考人物/视觉角色外观、服装/造型、场景/画布光影、镜头节奏、情绪状态和最后一帧构图。\n"
+                        "@上一段视频用于参考人物/视觉角色外观、服装/造型、场景/画布光影、镜头节奏、情绪状态和最后一帧构图，不改变人物/视觉角色身份，不重新开场。"
                     ),
                     "continuity_notes": "承接红圈报告，角色B仍然不服。",
                     "continuity_passport": {
@@ -954,10 +1493,11 @@ class SeriesFlowTests(unittest.TestCase):
             )
         )
 
-        continuity_line = "承接上一段视频，保持同一人物、同一服装、同一场景逻辑、同一光线方向、同一道具状态、同一情绪发展，不重新开场"
+        continuity_line = "承接上一段视频，保持同一人物/视觉角色、同一服装/造型、同一场景/画布逻辑、同一光线/画面规则、同一道具/图形状态、同一情绪发展，不重新开场"
         self.assertIn(continuity_line, captured_prompts[1])
-        self.assertIn("@上一段视频用于参考人物外观", captured_prompts[1])
+        self.assertIn("@上一段视频用于参考人物/视觉角色外观", captured_prompts[1])
         self.assertIn(continuity_line, payload["seedmaker_prompt"])
+        self.assertNotIn("字幕", payload["seedmaker_prompt"])
         self.assertTrue(payload["continuity_passport"]["do_not_reset"])
 
 
